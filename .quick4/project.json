@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "skellyruno/skell-choir-vst",
+  "quick4_commit": "e805e0724ac71ddf58d048eaf4817a8f5660dc99",
+  "inspected_commit": "1e979a81593ec20ba8810258d2ac2bd83d340785",
+  "inspected_cmake_blob": "43bfea4d44e4268d9047d24edfbd8b7cc5fabccb",
+  "mode": "legacy-router",
+  "profile": "skell-choir-vst",
+  "target": "SkellyChoirQuick4",
+  "option": "OMNICHOIR_BUILD_QUICK4",
+  "juce_tag": "8.0.16-security",
+  "verification": "preflight-only; native exact-revision checks required"
+}
