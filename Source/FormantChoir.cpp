@@ -54,6 +54,21 @@ void VowelEstimator::prepare(double sampleRate)
 {
     decimate = std::max(1, (int) std::lround(sampleRate / 12000.0));
     rate = sampleRate / decimate;
+    // Both tables depend only on the prepared sample rate. The callback
+    // retains the original double-precision expressions and summation order.
+    for (int i = 0; i < windowSize; ++i)
+        window[(size_t) i] = .5 - .5 * std::cos(2 * kPiD * i / (windowSize - 1));
+    for (int p = 0; p < points; ++p)
+    {
+        auto& point = spectralGrid[(size_t) p];
+        point.hz = 200.0 * std::pow(3800.0 / 200.0, (double) p / (points - 1));
+        const double omega = 2 * kPiD * point.hz / rate;
+        for (int j = 1; j <= order; ++j)
+        {
+            point.cosine[(size_t) (j - 1)] = std::cos(j * omega);
+            point.sine[(size_t) (j - 1)] = std::sin(j * omega);
+        }
+    }
     reset();
 }
 void VowelEstimator::reset()
@@ -74,12 +89,11 @@ void VowelEstimator::push(float sample)
 }
 void VowelEstimator::analyse()
 {
-    const int n = (int) ring.size(), order = 12;
+    const int n = (int) ring.size();
     double energy = 0;
     for (int i = 0; i < n; ++i)
     {
-        const double win = .5 - .5 * std::cos(2 * kPiD * i / (n - 1));
-        frame[(size_t) i] = (float) (ring[(size_t) ((ringWrite + i) % n)] * win);
+        frame[(size_t) i] = (float) (ring[(size_t) ((ringWrite + i) % n)] * window[(size_t) i]);
         energy += (double) frame[(size_t) i] * frame[(size_t) i];
     }
     if (energy / n < 2e-6) return;                          // too quiet to say anything: keep the last estimate
@@ -96,19 +110,23 @@ void VowelEstimator::analyse()
         a[i] = k; err *= (1 - k * k); if (err <= 0) return;
     }
     // spectral envelope on a log grid, then its peaks
-    constexpr int points = 112; double env[points], freq[points];
+    double env[points];
     for (int p = 0; p < points; ++p)
     {
-        freq[p] = 200.0 * std::pow(3800.0 / 200.0, (double) p / (points - 1));
-        const double omega = 2 * kPiD * freq[p] / rate; double re = 1, im = 0;
-        for (int j = 1; j <= order; ++j) { re += a[j] * std::cos(j * omega); im -= a[j] * std::sin(j * omega); }
+        const auto& point = spectralGrid[(size_t) p];
+        double re = 1, im = 0;
+        for (int j = 1; j <= order; ++j)
+        {
+            re += a[j] * point.cosine[(size_t) (j - 1)];
+            im -= a[j] * point.sine[(size_t) (j - 1)];
+        }
         env[p] = 1.0 / (re * re + im * im + 1e-12);
     }
     double f1 = 0, f2 = 0;
     for (int p = 1; p < points - 1 && f2 == 0; ++p)
         if (env[p] > env[p - 1] && env[p] >= env[p + 1])
         {
-            const double f = freq[p];
+            const double f = spectralGrid[(size_t) p].hz;
             if (f1 == 0) { if (f <= 1000) f1 = f; }
             else if (f > f1 * 1.25 && f <= 3300) f2 = f;
         }

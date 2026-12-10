@@ -29,7 +29,14 @@ private:
     void analyse();
     int decimate = 4, phaseCount = 0, filled = 0, sinceAnalysis = 0;
     double rate = 12000, accumulator = 0, previous = 0;
-    std::array<float, 512> frame {}; std::array<float, 512> ring {};
+    static constexpr int order = 12, points = 112, windowSize = 512;
+    struct SpectralPoint {
+        double hz = 0;
+        std::array<double, order> cosine {}, sine {};
+    };
+    std::array<double, windowSize> window {};
+    std::array<SpectralPoint, points> spectralGrid {};
+    std::array<float, windowSize> frame {}, ring {};
     int ringWrite = 0;
     float formant1 = 0, formant2 = 0, energyFloor = 1e-5f;
     bool haveEstimate = false;

@@ -14,11 +14,11 @@ static const double kPi = 3.14159265358979323846, sr = 48000;
 struct Reference
 {
     struct Res { double a1, a2, b0, z1 = 0, z2 = 0; };
-    std::vector<Res> res; double phase = 0;
-    void setVowel(const double (*f)[2], int n) { res.clear(); for (int i = 0; i < n; ++i) { double w = 2 * kPi * f[i][0] / sr, r = std::exp(-kPi * f[i][1] / sr); res.push_back({ -2 * r * std::cos(w), r * r, 1 - 2 * r * std::cos(w) + r * r }); } }
+    std::vector<Res> res; double phase = 0, sampleRate = sr;
+    void setVowel(const double (*f)[2], int n) { res.clear(); for (int i = 0; i < n; ++i) { double w = 2 * kPi * f[i][0] / sampleRate, r = std::exp(-kPi * f[i][1] / sampleRate); res.push_back({ -2 * r * std::cos(w), r * r, 1 - 2 * r * std::cos(w) + r * r }); } }
     double next(double hz)
     {
-        phase += hz / sr; double x = 0; if (phase >= 1) { phase -= 1; x = 1.0 * sr / hz * .02; }
+        phase += hz / sampleRate; double x = 0; if (phase >= 1) { phase -= 1; x = 1.0 * sampleRate / hz * .02; }
         for (auto& r : res) { double y = r.b0 * x - r.a1 * r.z1 - r.a2 * r.z2; r.z2 = r.z1; r.z1 = y; x = y; }
         return x;
     }
@@ -94,6 +94,30 @@ int main()
             if (best == cs.idx) ++right;
         }
         std::printf("[3] vowel recognition: %d/8\n", right); assert(right >= 6);
+    }
+    // A sample-rate change refreshes the spectral grid; reset alone reuses it.
+    {
+        VowelEstimator reused;
+        auto feed = [](VowelEstimator& estimator, int rate)
+        {
+            Reference ref; ref.sampleRate = rate; ref.setVowel(I_t, 4);
+            for (int i = 0; i < rate; ++i) estimator.push((float) (ref.next(130.) * .3));
+        };
+        for (int rate : { 48000, 44100, 96000, 192000, 48000 })
+        {
+            VowelEstimator fresh;
+            fresh.prepare(rate); reused.prepare(rate);
+            feed(fresh, rate); feed(reused, rate);
+            assert(fresh.valid() && reused.valid());
+            const auto weights = fresh.weights();
+            const float f1 = fresh.f1(), f2 = fresh.f2();
+            assert(reused.weights() == weights && reused.f1() == f1 && reused.f2() == f2);
+            reused.reset();
+            assert(!reused.valid());
+            feed(reused, rate);
+            assert(reused.valid() && reused.weights() == weights && reused.f1() == f1 && reused.f2() == f2);
+        }
+        std::printf("[3] vowel reset and repeated sample-rate changes preserve fresh-estimator output\n");
     }
     // 4. loudness: the choir voice sits at about the lead's level, and follows swells
     {
