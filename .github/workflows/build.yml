@@ -12,6 +12,11 @@ on:
       - '.github/workflows/build.yml'
       - '.github/workflows/ui-tour.yml'
   workflow_dispatch:
+    inputs:
+      upload_public_preview:
+        description: Upload the validated preview for testing from a public repository
+        default: false
+        type: boolean
   pull_request:
     paths:
       - 'CMakeLists.txt'
@@ -98,8 +103,10 @@ jobs:
           & package/Install-SkellyChoirPreview.ps1 -PackageRoot package -Destination $whatIfDestination -BackupRoot $whatIfBackup -WhatIf
           if (Test-Path -LiteralPath $whatIfDestination) { throw 'WhatIf unexpectedly created the VST3 destination' }
           if (Test-Path -LiteralPath $whatIfBackup) { throw 'WhatIf unexpectedly created the backup directory' }
-      # Owner-authorized testing downloads (including public repository artifacts).
+      # Build and validate every candidate, but require an explicit manual
+      # opt-in before uploading an installable preview from a public repository.
       - uses: actions/upload-artifact@v6
+        if: ${{ github.event.repository.private == true || (github.event_name == 'workflow_dispatch' && inputs.upload_public_preview == true) }}
         with:
           name: SkellyChoir-Windows-VST3
           path: package/

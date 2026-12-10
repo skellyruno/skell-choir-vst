@@ -14,11 +14,11 @@ static const double kPi = 3.14159265358979323846, sr = 48000;
 struct Reference
 {
     struct Res { double a1, a2, b0, z1 = 0, z2 = 0; };
-    std::vector<Res> res; double phase = 0;
-    void setVowel(const double (*f)[2], int n) { res.clear(); for (int i = 0; i < n; ++i) { double w = 2 * kPi * f[i][0] / sr, r = std::exp(-kPi * f[i][1] / sr); res.push_back({ -2 * r * std::cos(w), r * r, 1 - 2 * r * std::cos(w) + r * r }); } }
+    std::vector<Res> res; double phase = 0, sampleRate = sr;
+    void setVowel(const double (*f)[2], int n) { res.clear(); for (int i = 0; i < n; ++i) { double w = 2 * kPi * f[i][0] / sampleRate, r = std::exp(-kPi * f[i][1] / sampleRate); res.push_back({ -2 * r * std::cos(w), r * r, 1 - 2 * r * std::cos(w) + r * r }); } }
     double next(double hz)
     {
-        phase += hz / sr; double x = 0; if (phase >= 1) { phase -= 1; x = 1.0 * sr / hz * .02; }
+        phase += hz / sampleRate; double x = 0; if (phase >= 1) { phase -= 1; x = 1.0 * sampleRate / hz * .02; }
         for (auto& r : res) { double y = r.b0 * x - r.a1 * r.z1 - r.a2 * r.z2; r.z2 = r.z1; r.z1 = y; x = y; }
         return x;
     }
@@ -95,6 +95,30 @@ int main()
         }
         std::printf("[3] vowel recognition: %d/8\n", right); assert(right >= 6);
     }
+    // A sample-rate change refreshes the spectral grid; reset alone reuses it.
+    {
+        VowelEstimator reused;
+        auto feed = [](VowelEstimator& estimator, int rate)
+        {
+            Reference ref; ref.sampleRate = rate; ref.setVowel(I_t, 4);
+            for (int i = 0; i < rate; ++i) estimator.push((float) (ref.next(130.) * .3));
+        };
+        for (int rate : { 48000, 44100, 96000, 192000, 48000 })
+        {
+            VowelEstimator fresh;
+            fresh.prepare(rate); reused.prepare(rate);
+            feed(fresh, rate); feed(reused, rate);
+            assert(fresh.valid() && reused.valid());
+            const auto weights = fresh.weights();
+            const float f1 = fresh.f1(), f2 = fresh.f2();
+            assert(reused.weights() == weights && reused.f1() == f1 && reused.f2() == f2);
+            reused.reset();
+            assert(!reused.valid());
+            feed(reused, rate);
+            assert(reused.valid() && reused.weights() == weights && reused.f1() == f1 && reused.f2() == f2);
+        }
+        std::printf("[3] vowel reset and repeated sample-rate changes preserve fresh-estimator output\n");
+    }
     // 4. loudness: the choir voice sits at about the lead's level, and follows swells
     {
         auto r = run(3.0, 180, .15, base, A_t, 4, ratios);
@@ -142,6 +166,19 @@ int main()
         for (size_t i = 0; i < (size_t) (10 * sr); ++i) { fc.process((float) (ref.next(150 + 80 * std::sin(i * 1e-4)) * .3), c, o); for (float v : o) { assert(std::isfinite(v)); sum += std::fabs(v); } }
         double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("[6] 10 s of audio, 16 voices + vowel follower: %.2f s = %.1fx realtime\n", sec, 10 / sec); assert(sum > 1);
+    }
+    // 7. four singers in a section are four different throats: at HUMANIZE 0 they share one vocal tract (unchanged sound), above 0 each gets its own formants
+    {
+        auto spreadDb = [&](float humanize, double& lowSpread) {
+            FormantControl c = base; c.humanize = humanize; c.tractVariation = 1.f; c.vibrato = 0.f; c.breath = 0.f;
+            auto r = run(3.0, 200, .2, c, A_t, 4, ratios); double hi[4], lo[4];
+            for (int j = 0; j < 4; ++j) { const auto& o = r.out[8 + j]; const double tot = bandEnergy(o, (size_t) (2.0 * sr), 150, 6000);
+                hi[j] = 10 * std::log10(bandEnergy(o, (size_t) (2.0 * sr), 2200, 3400) / tot); lo[j] = 10 * std::log10(bandEnergy(o, (size_t) (2.0 * sr), 500, 900) / tot); }
+            lowSpread = *std::max_element(lo, lo + 4) - *std::min_element(lo, lo + 4);
+            return *std::max_element(hi, hi + 4) - *std::min_element(hi, hi + 4); };
+        double l0, l7, l1; const double s0 = spreadDb(0.f, l0), s7 = spreadDb(.7f, l7), s1 = spreadDb(1.f, l1);
+        std::printf("[7] tenor singers' spectral spread (F1 band | F3 band): humanize 0 %.2f | %.2f dB, .7 %.2f | %.2f dB, 1 %.2f | %.2f dB\n", l0, s0, l7, s7, l1, s1);
+        assert(s0 < .3 && l0 < .3); assert(std::max(s7, l7) > 1.0); assert(std::max(s1, l1) >= std::max(s7, l7) - .2);
     }
     std::printf("ALL FORMANT CHOIR TESTS PASSED\n");
 }
